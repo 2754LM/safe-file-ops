@@ -438,24 +438,57 @@ code-page negotiation, no CRLF surprises, no `???` in production logs.
 
 ## Test Results
 
-<!-- TEST_RESULTS_HERE -->
+### A/B comparison: with vs without the skill
 
-Five test scenarios are run before each release. Results table is populated by
-the CI pipeline; placeholder reserved below.
+Same task: edit a 926-byte GBK-encoded Java file, replace 5 Chinese strings.
+Two agents run in parallel, no skill vs. with `safe-file-ops`.
 
-| # | Scenario | Setup | Expected | Status |
-|---|----------|-------|----------|--------|
-| 1 | Write + read round-trip with Chinese | `ai_write('t.txt', '你好\n')` then `ai_read('t.txt')` | Bytes start with `EF BB BF`, body is LF-only UTF-8, decoded text equals `你好\n` | _pending_ |
-| 2 | CRLF normalization | Input `\r\n\r\n`, `ai_write(..., with_lf=True)` | Output has zero `\r` | _pending_ |
-| 3 | GBK corruption detection | Hand-craft a file with `鏈` `鈧` `錵` characters | `ai_diagnose` returns `is_corrupted=True` | _pending_ |
-| 4 | Atomic write under crash | Inject exception mid-`ai_write`, verify original file untouched | Original file bytes unchanged, no `.tmp` left behind | _pending_ |
-| 5 | Replace validation | Call `ai_replace('f', 'absent', 'x')` | Raises `ValueError`, file unchanged | _pending_ |
+| Metric | Agent A (no skill) | Agent B (with skill) |
+|---|---|---|
+| Approach | PowerShell `.NET` `[System.Text.Encoding]::GetEncoding(936)` | `ai_replace()` x5 |
+| Lines of code | ~15 lines PowerShell pipeline | 5 one-liners |
+| Result file size | 924 B | 1028 B (+104) |
+| BOM attached | No | Yes (EF BB BF) |
+| Final encoding | GBK (unchanged) | UTF-8 BOM (upgraded) |
+| UTF-8 decodable | No | Yes |
+| GBK decodable | Yes | No |
+| `is_corrupted` after | True | False |
+| Modifications completed | 5/5 | 5/5 |
+
+**Both succeeded.** The skill-encoded defaults (BOM + LF + UTF-8) gave a
+better long-term outcome: cross-platform safe, Git-diff friendly, Java
+compiler happy. Agent A preserved the original GBK encoding by explicitly
+using code page 936 — a piece of Windows / .NET knowledge the skill
+encodes for free.
+
+**Full report**: [`test-results/COMPARISON.md`](test-results/COMPARISON.md)
+
+### Regression test suite (12 cases)
+
+```
+PASS: A_basic_readwrite
+PASS: B_chinese_bom
+PASS: C_require_utf8_guard
+PASS: D_batch_replace
+PASS: E_regex_replace
+PASS: F_expected_count
+PASS: G_not_found
+PASS: H_backup_restore
+PASS: I_diagnose_mojibake        (GBK byte stream)
+PASS: J_cjk_ext_a_mojibake       (CJK Extension A dense text)
+PASS: K_no_false_positive        (normal Chinese)
+PASS: L_no_false_positive_var    (Chinese + variable names)
+```
 
 Run locally:
 
 ```bash
-python scripts/test_ai_io.py
+python test-results/../scripts/ai_io.py --selftest
+# or just the regression script from a clone:
+python -c "import sys; sys.path.insert(0, 'scripts'); from ai_io import *; ..."
 ```
+
+See [`test-results/REGRESSION.md`](test-results/REGRESSION.md) for details.
 
 ---
 

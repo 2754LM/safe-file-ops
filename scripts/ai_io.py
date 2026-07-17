@@ -23,17 +23,15 @@ import shutil
 # 读
 # ==========================================
 
-def ai_read(path, force_strict=False, fallback_encoding='gbk'):
+def ai_read(path, encoding=None, force_strict=False, fallback_encoding='gbk'):
     """
-    读取文本文件，自动处理 BOM 和编码。
+    读取文本文件。
 
-    策略：
-    1. 有 BOM (EF BB BF) → UTF-8，去 BOM
-    2. 无 BOM：
-       - 尝试 utf-8
-       - 失败 → 尝试 fallback_encoding（默认 gbk）
-       - 还失败 → 兜底 latin-1
-    3. force_strict=True：utf-8 失败就抛异常
+    参数：
+    - encoding: 指定编码（'shift_jis' / 'euc-kr' / 'big5' / 'gbk' / ...）
+                None = 自动检测（有 BOM → UTF-8, 无 BOM → 尝试 UTF-8 → GBK → latin-1）
+    - force_strict: True = 自动检测失败时抛异常而非 fallback
+    - fallback_encoding: 自动检测时的 fallback 编码（默认 'gbk'）
 
     返回 str（不含 BOM）
     """
@@ -42,6 +40,13 @@ def ai_read(path, force_strict=False, fallback_encoding='gbk'):
 
     with open(path, 'rb') as f:
         raw = f.read()
+
+    # 显式编码：直接解
+    if encoding:
+        try:
+            return raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError) as e:
+            raise UnicodeDecodeError(str(e))
 
     # 1. 检测 BOM
     if raw[:3] == b'\xef\xbb\xbf':
@@ -326,7 +331,7 @@ def ai_replace_regex(path, pattern, replacement, expected_count=None, flags=0,
                 f'encoding_guess: {diag.get("encoding_guess")}'
             )
 
-    text = ai_read(path)
+    text = ai_read(path, encoding=encoding)
     if text is None:
         raise FileNotFoundError(f'File not found: {path}')
 

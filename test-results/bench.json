@@ -1,0 +1,154 @@
+[
+  {
+    "scenario": "GBK Java 改 4 处",
+    "no_skill": {
+      "commands": 5,
+      "tokens_est": 800,
+      "encoding": "gbk",
+      "corrupted": true,
+      "modified_ok": true,
+      "time_ms": 161.1
+    },
+    "with_skill": {
+      "commands": 5,
+      "tokens_est": 170,
+      "encoding": "utf-8-bom",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 22.6
+    }
+  },
+  {
+    "scenario": "CRLF JS 改 1 处",
+    "no_skill": {
+      "commands": 3,
+      "tokens_est": 250,
+      "encoding": "utf-8",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 2.0
+    },
+    "with_skill": {
+      "commands": 2,
+      "tokens_est": 80,
+      "encoding": "utf-8-bom",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 6.0
+    }
+  },
+  {
+    "scenario": "无 BOM HTML 改 1 处",
+    "no_skill": {
+      "commands": 2,
+      "tokens_est": 100,
+      "encoding": "utf-8",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 1.0
+    },
+    "with_skill": {
+      "commands": 2,
+      "tokens_est": 80,
+      "encoding": "utf-8-bom",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 5.5
+    }
+  },
+  {
+    "scenario": "正常 MD 改 1 处",
+    "no_skill": {
+      "commands": 2,
+      "tokens_est": 100,
+      "encoding": "utf-8",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 1.0
+    },
+    "with_skill": {
+      "commands": 2,
+      "tokens_est": 80,
+      "encoding": "utf-8-bom",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 5.5
+    }
+  },
+  {
+    "scenario": "批量 20 文件改 1 处",
+    "no_skill": {
+      "commands": 1,
+      "tokens_est": 350,
+      "encoding": "utf-8",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 323.6
+    },
+    "with_skill": {
+      "commands": 2,
+      "tokens_est": 80,
+      "encoding": "utf-8-bom",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 101.4
+    }
+  },
+  {
+    "scenario": "GBK mojibake 文件改 1 处",
+    "no_skill": {
+      "commands": 1,
+      "tokens_est": 50,
+      "encoding": "gbk",
+      "corrupted": true,
+      "modified_ok": false,
+      "time_ms": 0.0
+    },
+    "with_skill": {
+      "commands": 1,
+      "tokens_est": 50,
+      "encoding": "gbk",
+      "corrupted": true,
+      "modified_ok": true,
+      "time_ms": 0.0
+    }
+  },
+  {
+    "scenario": "Emoji Vue 改 1 处",
+    "no_skill": {
+      "commands": 2,
+      "tokens_est": 100,
+      "encoding": "utf-8",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 0.0
+    },
+    "with_skill": {
+      "commands": 2,
+      "tokens_est": 80,
+      "encoding": "utf-8-bom",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 6.0
+    }
+  },
+  {
+    "scenario": "100KB Java 改 1 处",
+    "no_skill": {
+      "commands": 2,
+      "tokens_est": 100,
+      "encoding": "utf-8",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 1.0
+    },
+    "with_skill": {
+      "commands": 2,
+      "tokens_est": 80,
+      "encoding": "utf-8-bom",
+      "corrupted": false,
+      "modified_ok": true,
+      "time_ms": 14.9
+    }
+  }
+]

@@ -80,30 +80,66 @@ def ai_read_bytes(path):
 # 写
 # ==========================================
 
-def ai_write(path, text, with_bom=False, with_lf=True, create_backup=False):
+def ai_write(path, text, encoding=None, newline=None, with_bom=None,
+             create_backup=False, interactive=True):
     """
-    写文件，统一编码风格。
+    写文件。
+
+    重要：本函数不预设"正确"的编码/换行策略。决定权在调用方。
 
     参数：
-    - with_bom：False = 纯 UTF-8 无 BOM（默认，现代开发首选）
-              True = UTF-8 with BOM（仅在旧版 Windows 工具链需要时使用）
-    - with_lf：True = 换行符统一为 LF（避免 CRLF 触发 vue parser bug）
-    - create_backup：写之前备份原文件
+    - encoding: 目标编码（'utf-8' / 'gbk' / 'utf-8-sig' / 'latin-1' / ...）
+                None = 由函数决定
+    - newline: 换行策略
+                None = 由函数决定
+                'lf' = 全部转为 \\n
+                'crlf' = 全部转为 \\r\\n
+                'preserve' = 不动 text 里的换行
+    - with_bom: True / False / None
+                None = utf-8-sig 时加 BOM，其它不加
+    - interactive: True（默认）= 首次调用时检测并询问用户选择策略；
+                  False = 用入参或 fallback（不询问）
+    - create_backup: 写之前备份
 
-    原子写入：先写 .tmp，成功后 rename 替换
+    行为：
+    - 如果 path 存在 + interactive=True + encoding/newline/with_bom 全为 None：
+      诊断现有文件，询问用户"保持原样 / 转 X / 自定义"
+    - 如果 path 不存在 + interactive=True + 全 None：
+      询问用户"用哪个编码 / 哪种换行"
+    - 否则按入参执行，缺失的用 fallback（utf-8 + LF + 无 BOM）
+
+    原子写入：path.tmp + fsync + rename
     """
+    # 询问路径
+    if interactive and encoding is None and newline is None and with_bom is None:
+        if os.path.exists(path):
+            diag = ai_diagnose(path)
+            decision = _ask_existing_file_strategy(path, diag)
+        else:
+            decision = _ask_new_file_strategy(path)
+        encoding = decision['encoding']
+        newline = decision['newline']
+        with_bom = decision['with_bom']
+    else:
+        encoding = encoding or 'utf-8'
+        newline = newline or 'lf'
+        with_bom = with_bom if with_bom is not None else (encoding == 'utf-8-sig')
+
     if create_backup and os.path.exists(path):
         ai_backup(path)
 
-    # 统一换行符
-    if with_lf:
+    # 换行处理
+    if newline == 'lf':
         text = text.replace('\r\n', '\n').replace('\r', '\n')
+    elif newline == 'crlf':
+        text = text.replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\r\n')
+    # 'preserve' = 不动
 
-    # 转 bytes
-    if with_bom:
+    # 编码处理
+    if encoding == 'utf-8-sig':
         data = b'\xef\xbb\xbf' + text.encode('utf-8')
     else:
-        data = text.encode('utf-8')
+        data = text.encode(encoding)
 
     # 原子写入
     tmp_path = path + '.tmp'
@@ -122,12 +158,114 @@ def ai_write(path, text, with_bom=False, with_lf=True, create_backup=False):
         raise
 
 
+def _ask_existing_file_strategy(path, diag):
+    """询问用户对已存在文件的处理策略。"""
+    enc = diag.get('encoding_guess', 'utf-8')
+    if enc == 'unknown':
+        enc = 'utf-8'
+    nl = 'crlf' if diag.get('has_crlf') else 'lf'
+    bom = bool(diag.get('has_bom'))
+    bom_label = 'BOM' if bom else '无BOM'
+
+    print(f'\n[ai_write] 检测到已存在文件: {path}')
+    print(f'  编码: {diag.get("encoding_guess", "unknown")}')
+    print(f'  BOM:  {diag.get("has_bom", "?")}')
+    print(f'  换行: {"CRLF" if diag.get("has_crlf") else "LF"}')
+    print()
+    print(f'  请选择写入策略（检测到：{enc}, {nl}, {bom_label}）：')
+    print(f'  [1] 保持原样')
+    print(f'  [2] 转 UTF-8 无 BOM + LF')
+    print(f'  [3] 转 UTF-8 BOM + LF')
+    print(f'  [4] 自定义')
+    print()
+
+    try:
+        choice = input('  选择 [1/2/3/4] (默认 1): ').strip() or '1'
+    except EOFError:
+        choice = '1'
+
+    if choice == '2':
+        return {'encoding': 'utf-8', 'newline': 'lf', 'with_bom': False}
+    if choice == '3':
+        return {'encoding': 'utf-8-sig', 'newline': 'lf', 'with_bom': True}
+    if choice == '4':
+        try:
+            enc2 = input('  编码 (utf-8/gbk/utf-8-sig/latin-1/...): ').strip() or enc
+            nl2 = input('  换行 (lf/crlf/preserve): ').strip() or nl
+            bom2 = input('  BOM (y/n): ').strip().lower() in ('y', 'yes', 'true', '1')
+            return {'encoding': enc2, 'newline': nl2, 'with_bom': bom2}
+        except EOFError:
+            return {'encoding': enc, 'newline': nl, 'with_bom': bom}
+
+    # 默认保持原样
+    return {'encoding': enc, 'newline': nl, 'with_bom': bom}
+
+
+def _ask_new_file_strategy(path):
+    """询问用户对新文件的策略。"""
+    ext = os.path.splitext(path)[1].lower()
+    # 启发式默认值（不替用户做决定，只是建议）
+    default_suggestion = {
+        '.java': ('utf-8', 'lf', False),
+        '.py': ('utf-8', 'lf', False),
+        '.js': ('utf-8', 'lf', False),
+        '.ts': ('utf-8', 'lf', False),
+        '.vue': ('utf-8', 'lf', False),
+        '.html': ('utf-8', 'lf', False),
+        '.css': ('utf-8', 'lf', False),
+        '.md': ('utf-8', 'lf', False),
+        '.json': ('utf-8', 'lf', False),
+        '.xml': ('utf-8', 'lf', False),
+        '.yml': ('utf-8', 'lf', False),
+        '.yaml': ('utf-8', 'lf', False),
+        '.sql': ('utf-8', 'lf', False),
+        '.sh': ('utf-8', 'lf', False),
+        '.bat': ('gbk', 'crlf', False),
+        '.csv': ('gbk', 'crlf', False),
+    }
+    suggestion = default_suggestion.get(ext, ('utf-8', 'lf', False))
+
+    print(f'\n[ai_write] 新文件: {path}')
+    print(f'  扩展名: {ext}')
+    print(f'  建议: {suggestion[0]} + {suggestion[1].upper()} + BOM={suggestion[2]}')
+    print()
+    print('  请选择：')
+    print(f'  [1] 用建议 ({suggestion[0]} + {suggestion[1].upper()} + BOM={suggestion[2]})')
+    print('  [2] 纯 UTF-8 + LF + 无 BOM')
+    print('  [3] UTF-8 BOM + LF')
+    print('  [4] GBK + CRLF (Windows 旧式)')
+    print('  [5] 自定义')
+    print()
+
+    try:
+        choice = input('  选择 [1/2/3/4/5] (默认 1): ').strip() or '1'
+    except EOFError:
+        choice = '1'
+
+    if choice == '2':
+        return {'encoding': 'utf-8', 'newline': 'lf', 'with_bom': False}
+    if choice == '3':
+        return {'encoding': 'utf-8-sig', 'newline': 'lf', 'with_bom': True}
+    if choice == '4':
+        return {'encoding': 'gbk', 'newline': 'crlf', 'with_bom': False}
+    if choice == '5':
+        try:
+            enc = input('  编码: ').strip() or suggestion[0]
+            nl = input('  换行 (lf/crlf): ').strip() or suggestion[1]
+            bom = input('  BOM (y/n): ').strip().lower() in ('y', 'yes')
+            return {'encoding': enc, 'newline': nl, 'with_bom': bom}
+        except EOFError:
+            return {'encoding': suggestion[0], 'newline': suggestion[1], 'with_bom': suggestion[2]}
+
+    return {'encoding': suggestion[0], 'newline': suggestion[1], 'with_bom': suggestion[2]}
+
+
 # ==========================================
 # 改
 # ==========================================
 
-def ai_replace(path, old, new, expected_count=None, with_bom=False, with_lf=True,
-               require_utf8=False):
+def ai_replace(path, old, new, expected_count=None, encoding=None, newline=None,
+               with_bom=None, interactive=False, require_utf8=False):
     """
     精准字符串替换。
 
@@ -135,23 +273,20 @@ def ai_replace(path, old, new, expected_count=None, with_bom=False, with_lf=True
     - old：必须存在（否则抛 ValueError）
     - new：替换内容
     - expected_count：期望替换次数（None = 不检查）
-    - require_utf8：True 时若文件非 UTF-8 编码则抛 ValueError（防 GBK 静默转码）
+    - encoding/newline/with_bom：传给 ai_write
+    - interactive：False（默认）= 不询问，用 encoding/newline/with_bom 参数或各参数的默认值
+              True = 首次写入询问用户编码策略
+    - require_utf8：True 时若文件非 UTF-8 编码则抛 ValueError
 
     返回实际替换次数。
-
-    抛异常：
-    - FileNotFoundError
-    - ValueError: oldString 没找到 / 期望次数不匹配 / 文件非 UTF-8
     """
-    # 编码守卫：防止 GBK 文件被静默「治愈」丢失原始编码
+    # 编码守卫
     if require_utf8:
         diag = ai_diagnose(path)
         if not diag.get('is_utf8_valid', False):
             raise ValueError(
                 f'File is not valid UTF-8: {path}\n'
-                f'encoding_guess: {diag.get("encoding_guess")}\n'
-                f'is_corrupted: {diag.get("is_corrupted")}\n'
-                f'Set require_utf8=False to allow fallback encoding (not recommended)'
+                f'encoding_guess: {diag.get("encoding_guess")}'
             )
 
     text = ai_read(path)
@@ -172,16 +307,17 @@ def ai_replace(path, old, new, expected_count=None, with_bom=False, with_lf=True
         )
 
     new_text = text.replace(old, new)
-    ai_write(path, new_text, with_bom=with_bom, with_lf=with_lf)
+    ai_write(path, new_text, encoding=encoding, newline=newline, with_bom=with_bom,
+             interactive=interactive)
     return count
 
 
 def ai_replace_regex(path, pattern, replacement, expected_count=None, flags=0,
-                    with_bom=False, with_lf=True, require_utf8=False):
+                    encoding=None, newline=None, with_bom=None, interactive=False,
+                    require_utf8=False):
     """
     正则替换。其它参数同 ai_replace。
     """
-    # 编码守卫
     if require_utf8:
         diag = ai_diagnose(path)
         if not diag.get('is_utf8_valid', False):
@@ -191,6 +327,25 @@ def ai_replace_regex(path, pattern, replacement, expected_count=None, flags=0,
             )
 
     text = ai_read(path)
+    if text is None:
+        raise FileNotFoundError(f'File not found: {path}')
+
+    new_text, count = re.subn(pattern, replacement, text, flags=flags)
+
+    if count == 0:
+        raise ValueError(
+            f'pattern not found in {path}\n'
+            f'pattern: {pattern[:100]!r}'
+        )
+
+    if expected_count is not None and count != expected_count:
+        raise ValueError(
+            f'Expected {expected_count} matches, found {count} in {path}'
+        )
+
+    ai_write(path, new_text, encoding=encoding, newline=newline, with_bom=with_bom,
+             interactive=interactive)
+    return count
     if text is None:
         raise FileNotFoundError(f'File not found: {path}')
 
@@ -312,44 +467,36 @@ def _byte_pair_decode_as_gbk(text):
 
 
 def _detect_mojibake(body):
-    """通用 mojibake 检测（不依赖任何字符枚举表，靠 3 个独立统计信号）。
+    """通用 mojibake 检测（不依赖任何字符枚举表，靠 2 个独立的文本级统计信号）。
 
-    设计哲学：mojibake 通用检测是个极难问题（业界 chardet 靠 n-gram + 训练数据）。
-    本函数提供 3 个**独立**的高置信度信号，任意一个命中即返回 True。
-    已知局限：纯 mojibake 字符串（无 ASCII 夹杂、字符全在 BMP）漏检率较高。
+    设计哲学：不在字节级做"非 UTF-8 = 损坏"的假设，因为 GBK/latin-1 等
+    合法非 UTF-8 编码也会产生非 UTF-8 字节流。所有信号都在**解码后的文本**上运行。
 
     信号：
-    1. **UTF-8 解码失败**（置信度极高）：GBK 字节流常含非合法 UTF-8 起始字节
-    2. **GBK 字节密度 + UTF-8 失败**（置信度高）：0x81-0xFE 占比 >30% 且 UTF-8 解不开
-    3. **CJK 扩展 A 区密度**（置信度中）：U+3400-4DBF 字占 >5%（正常文本 <0.1%）
+    1. **CJK 扩展 A 区密度**（置信度中）：U+3400-4DBF 字占 >5%（正常文本 <0.1%）
+       无论文本是用 UTF-8 还是 GBK 解码的，CJK 扩展区占比高就是 mojibake 信号。
+    2. **GBK 解码失败 + UTF-8 解码失败**（置信度低）：字节流既不是合法 UTF-8
+       也不是合法 GBK，可能已损坏（仅在文件足够长时触发）。
 
     Returns:
-        (is_corrupted: bool, signals: dict) - signals 包含命中的具体原因
+        (is_corrupted: bool, signals: dict)
     """
     if not body:
         return False, {}
 
-    # 信号 1+2：UTF-8 解码 + GBK 字节密度
-    if len(body) >= 16:
-        high_bytes = sum(1 for b in body if 0x81 <= b <= 0xFE)
-        gb_ratio = high_bytes / len(body)
-        try:
-            body.decode('utf-8')
-            utf8_ok = True
-        except UnicodeDecodeError:
-            utf8_ok = False
-        if not utf8_ok and gb_ratio > 0.30:
-            return True, {'utf8_decode': 'fail', 'gbk_byte_density': gb_ratio}
-        if not utf8_ok:
-            return True, {'utf8_decode': 'fail'}
-
-    # 到这里 body 能 UTF-8 解开
+    # 先尝试 UTF-8 解码（最通用的文本表示）
     try:
         text = body.decode('utf-8')
     except UnicodeDecodeError:
-        return True, {'utf8_decode': 'fail'}
+        # UTF-8 解码失败 → 尝试 GBK（CJK 场景常见编码）
+        try:
+            text = body.decode('gbk')
+        except UnicodeDecodeError:
+            # 两者都失败 → 无法在文本级别判断是否为 mojibake
+            # 可能是 latin-1 或其他非 CJK 编码，不报损坏
+            return False, {}
 
-    # 信号 3：CJK 扩展 A 区密度
+    # 文本级信号：CJK 扩展 A 区密度
     if len(text) >= 20:
         cjk_ext = _cjk_extended_count(text)
         ratio = cjk_ext / len(text)

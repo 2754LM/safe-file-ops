@@ -1,0 +1,2 @@
+# Force LF line endings for source files (cross-platform consistency)
+* text=auto eol=lf

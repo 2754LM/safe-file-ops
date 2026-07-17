@@ -1,0 +1,4 @@
+interface:
+  display_name: "Safe File Ops"
+  short_description: "Safe read/write/modify of source files, prevents encoding corruption"
+  default_prompt: "Use the safe-file-ops skill (scripts/ai_io.py) for all file read/write/modify operations. Diagnose files before changing, use ai_replace for precise edits, and recover corrupted files via git checkout or backup. Triggers on any file operation involving .vue, .java, .xml, .ts, .js, .py, .md, .json, .yml files, especially those with multi-byte characters."

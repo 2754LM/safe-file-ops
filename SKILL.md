@@ -41,8 +41,8 @@ from ai_io import (
 - `ai_write(path, text, with_bom=True, with_lf=True, create_backup=False)` — atomic write, uniform encoding
 
 ### Modify
-- `ai_replace(path, old, new, expected_count=None)` — raises `ValueError` if `old` not found
-- `ai_replace_regex(path, pattern, replacement, expected_count=None, flags=0)` — same semantics with regex
+- `ai_replace(path, old, new, expected_count=None, require_utf8=False)` — raises `ValueError` if `old` not found; `require_utf8=True` rejects GBK files
+- `ai_replace_regex(path, pattern, replacement, expected_count=None, flags=0, require_utf8=False)` — same semantics with regex
 - `ai_replace_in_files(files, old, new)` — batch version
 
 ### Diagnose

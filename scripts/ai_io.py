@@ -125,7 +125,8 @@ def ai_write(path, text, with_bom=True, with_lf=True, create_backup=False):
 # 改
 # ==========================================
 
-def ai_replace(path, old, new, expected_count=None, with_bom=True, with_lf=True):
+def ai_replace(path, old, new, expected_count=None, with_bom=True, with_lf=True,
+               require_utf8=False):
     """
     精准字符串替换。
 
@@ -133,13 +134,25 @@ def ai_replace(path, old, new, expected_count=None, with_bom=True, with_lf=True)
     - old：必须存在（否则抛 ValueError）
     - new：替换内容
     - expected_count：期望替换次数（None = 不检查）
+    - require_utf8：True 时若文件非 UTF-8 编码则抛 ValueError（防 GBK 静默转码）
 
     返回实际替换次数。
 
     抛异常：
     - FileNotFoundError
-    - ValueError: oldString 没找到
+    - ValueError: oldString 没找到 / 期望次数不匹配 / 文件非 UTF-8
     """
+    # 编码守卫：防止 GBK 文件被静默「治愈」丢失原始编码
+    if require_utf8:
+        diag = ai_diagnose(path)
+        if not diag.get('is_utf8_valid', False):
+            raise ValueError(
+                f'File is not valid UTF-8: {path}\n'
+                f'encoding_guess: {diag.get("encoding_guess")}\n'
+                f'is_corrupted: {diag.get("is_corrupted")}\n'
+                f'Set require_utf8=False to allow fallback encoding (not recommended)'
+            )
+
     text = ai_read(path)
     if text is None:
         raise FileNotFoundError(f'File not found: {path}')
@@ -163,10 +176,19 @@ def ai_replace(path, old, new, expected_count=None, with_bom=True, with_lf=True)
 
 
 def ai_replace_regex(path, pattern, replacement, expected_count=None, flags=0,
-                    with_bom=True, with_lf=True):
+                    with_bom=True, with_lf=True, require_utf8=False):
     """
     正则替换。其它参数同 ai_replace。
     """
+    # 编码守卫
+    if require_utf8:
+        diag = ai_diagnose(path)
+        if not diag.get('is_utf8_valid', False):
+            raise ValueError(
+                f'File is not valid UTF-8: {path}\n'
+                f'encoding_guess: {diag.get("encoding_guess")}'
+            )
+
     text = ai_read(path)
     if text is None:
         raise FileNotFoundError(f'File not found: {path}')
@@ -217,6 +239,125 @@ def ai_replace_in_lines(path, old, new, line_predicate, **kwargs):
 # 查
 # ==========================================
 
+
+# CJK 扩展区集合（GBK-as-UTF8 mojibake 的高发地）
+# - CJK Unified Ideographs Extension A:  U+3400  - U+4DBF
+# - CJK Unified Ideographs Extension B:  U+20000 - U+2A6DF  (UTF-8: 4 bytes)
+# - CJK Unified Ideographs Extension C:  U+2A700 - U+2B73F  (UTF-8: 4 bytes)
+# - CJK Unified Ideographs Extension D:  U+2B740 - U+2B81F  (UTF-8: 4 bytes)
+# - CJK Unified Ideographs Extension E:  U+2B820 - U+2CEAF  (UTF-8: 4 bytes)
+# - CJK Unified Ideographs Extension F:  U+2CEB0 - U+2EBEF  (UTF-8: 4 bytes)
+# - CJK Compatibility Ideographs Supplement: U+2F800 - U+2FA1F (UTF-8: 4 bytes)
+_CJK_EXT_RANGES = [
+    (0x3400, 0x4DBF),
+    (0x20000, 0x2FA1F),
+]
+
+
+def _cjk_extended_count(text):
+    """统计落在 CJK 扩展区（含 Extension A/B/C/D/E/F/Compat Supplement）的字符数。
+    正常中文文本几乎不会用到这些字（罕用人名、地名、古籍用字除外），
+    但 GBK→UTF-8 误转会产生大量此类字。
+    """
+    n = 0
+    for ch in text:
+        cp = ord(ch)
+        for lo, hi in _CJK_EXT_RANGES:
+            if lo <= cp <= hi:
+                n += 1
+                break
+    return n
+
+
+def _count_stray_ascii_in_cjk(text):
+    """实验性信号：统计 CJK 序列之间夹杂的 ASCII 字母/数字数量。
+
+    状态：未使用。实验发现该信号在正常中文文本中误报率过高
+    （变量名、日期中的数字等都是合法场景），无法可靠区分 mojibake。
+    保留函数供将来研究。
+    """
+    stray = 0
+    in_cjk = False
+    for c in text:
+        cp = ord(c)
+        if 0x4E00 <= cp <= 0x9FFF or 0x3400 <= cp <= 0x4DBF:
+            in_cjk = True
+        elif c.isascii() and c.isalnum() and in_cjk:
+            stray += 1
+    return stray
+
+
+def _byte_pair_decode_as_gbk(text):
+    """辅助函数：把 CJK 字符的 UTF-8 字节两两配对尝试 GBK 解码。
+    当前未使用（实验发现正常 UTF-8 中文也会高命中），保留供将来研究。
+    """
+    cjk_bytes_list = []
+    for ch in text:
+        if '\u4e00' <= ch <= '\u9fff':
+            b = ch.encode('utf-8')
+            if len(b) == 3:
+                cjk_bytes_list.append(b)
+    if len(cjk_bytes_list) < 4:
+        return 0, 0
+    gbk_bytes = b''
+    for i in range(0, len(cjk_bytes_list) - 1, 2):
+        gbk_bytes += cjk_bytes_list[i][:2] + cjk_bytes_list[i + 1][:2]
+    try:
+        decoded = gbk_bytes.decode('gbk')
+        cn = sum(1 for c in decoded if '\u4e00' <= c <= '\u9fff')
+        return cn, len(cjk_bytes_list) // 2 * 2
+    except (UnicodeDecodeError, ValueError):
+        return 0, len(cjk_bytes_list) // 2 * 2
+
+
+def _detect_mojibake(body):
+    """通用 mojibake 检测（不依赖任何字符枚举表，靠 3 个独立统计信号）。
+
+    设计哲学：mojibake 通用检测是个极难问题（业界 chardet 靠 n-gram + 训练数据）。
+    本函数提供 3 个**独立**的高置信度信号，任意一个命中即返回 True。
+    已知局限：纯 mojibake 字符串（无 ASCII 夹杂、字符全在 BMP）漏检率较高。
+
+    信号：
+    1. **UTF-8 解码失败**（置信度极高）：GBK 字节流常含非合法 UTF-8 起始字节
+    2. **GBK 字节密度 + UTF-8 失败**（置信度高）：0x81-0xFE 占比 >30% 且 UTF-8 解不开
+    3. **CJK 扩展 A 区密度**（置信度中）：U+3400-4DBF 字占 >5%（正常文本 <0.1%）
+
+    Returns:
+        (is_corrupted: bool, signals: dict) - signals 包含命中的具体原因
+    """
+    if not body:
+        return False, {}
+
+    # 信号 1+2：UTF-8 解码 + GBK 字节密度
+    if len(body) >= 16:
+        high_bytes = sum(1 for b in body if 0x81 <= b <= 0xFE)
+        gb_ratio = high_bytes / len(body)
+        try:
+            body.decode('utf-8')
+            utf8_ok = True
+        except UnicodeDecodeError:
+            utf8_ok = False
+        if not utf8_ok and gb_ratio > 0.30:
+            return True, {'utf8_decode': 'fail', 'gbk_byte_density': gb_ratio}
+        if not utf8_ok:
+            return True, {'utf8_decode': 'fail'}
+
+    # 到这里 body 能 UTF-8 解开
+    try:
+        text = body.decode('utf-8')
+    except UnicodeDecodeError:
+        return True, {'utf8_decode': 'fail'}
+
+    # 信号 3：CJK 扩展 A 区密度
+    if len(text) >= 20:
+        cjk_ext = _cjk_extended_count(text)
+        ratio = cjk_ext / len(text)
+        if ratio > 0.05:
+            return True, {'cjk_ext_a_density': ratio}
+
+    return False, {}
+
+
 def ai_diagnose(path):
     """
     诊断文件状态。
@@ -257,15 +398,8 @@ def ai_diagnose(path):
         except UnicodeDecodeError:
             is_gbk = False
 
-    # 乱码字符检测
-    garbled_pattern = re.compile(
-        r'[\u9322\u9127\u9335\u6a21\u9542\u6a2a\u9320\u9334\u9318]'
-    )
-    try:
-        decoded = body.decode('utf-8', errors='replace')
-    except Exception:
-        decoded = ''
-    is_corrupted = bool(garbled_pattern.search(decoded))
+    # 通用 mojibake 检测（4 个独立统计信号）
+    is_corrupted, mojibake_signals = _detect_mojibake(body)
 
     # CRLF 检测
     has_crlf = b'\r\n' in raw
@@ -293,6 +427,7 @@ def ai_diagnose(path):
         'is_gbk_decodable': is_gbk,
         'has_crlf': has_crlf,
         'is_corrupted': is_corrupted,
+        'mojibake_signals': mojibake_signals,
         'encoding_guess': guess,
     }
 

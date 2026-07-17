@@ -80,12 +80,13 @@ def ai_read_bytes(path):
 # 写
 # ==========================================
 
-def ai_write(path, text, with_bom=True, with_lf=True, create_backup=False):
+def ai_write(path, text, with_bom=False, with_lf=True, create_backup=False):
     """
     写文件，统一编码风格。
 
     参数：
-    - with_bom：True = UTF-8 with BOM（适合 .vue / .java / .xml）
+    - with_bom：False = 纯 UTF-8 无 BOM（默认，现代开发首选）
+              True = UTF-8 with BOM（仅在旧版 Windows 工具链需要时使用）
     - with_lf：True = 换行符统一为 LF（避免 CRLF 触发 vue parser bug）
     - create_backup：写之前备份原文件
 
@@ -125,7 +126,7 @@ def ai_write(path, text, with_bom=True, with_lf=True, create_backup=False):
 # 改
 # ==========================================
 
-def ai_replace(path, old, new, expected_count=None, with_bom=True, with_lf=True,
+def ai_replace(path, old, new, expected_count=None, with_bom=False, with_lf=True,
                require_utf8=False):
     """
     精准字符串替换。
@@ -176,7 +177,7 @@ def ai_replace(path, old, new, expected_count=None, with_bom=True, with_lf=True,
 
 
 def ai_replace_regex(path, pattern, replacement, expected_count=None, flags=0,
-                    with_bom=True, with_lf=True, require_utf8=False):
+                    with_bom=False, with_lf=True, require_utf8=False):
     """
     正则替换。其它参数同 ai_replace。
     """
